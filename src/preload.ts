@@ -18,13 +18,14 @@ const api: Api = {
   toggleMaximize: () => ipcRenderer.send('win:toggle-maximize'),
   onMaximizeChange: (cb) => subscribe('win:maximized', cb),
   onPlayHotkey: (cb) => subscribe('hotkey:play', cb),
-  start: (items, refocus) => ipcRenderer.invoke('automation:start', items, refocus),
+  start: (items, refocus, phase, mode) => ipcRenderer.invoke('automation:start', items, refocus, phase, mode),
   pause: () => ipcRenderer.send('automation:pause'),
   onProgress: (cb) => subscribe('automation:progress', cb),
+  onPhase: (cb) => subscribe('automation:phase', cb),
+  onAutoPause: (cb) => subscribe('automation:autopause', cb),
   onFinished: (cb) => subscribe('automation:finished', cb),
   onError: (cb) => subscribe('automation:error', cb),
   onStopped: (cb) => subscribe('automation:stopped', cb),
-  onStuck: (cb) => subscribe('automation:stuck', cb),
 };
 
 contextBridge.exposeInMainWorld('api', api);

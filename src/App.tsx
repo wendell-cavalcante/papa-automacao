@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { NfItem, Theme, WindowMode } from './types';
+import type { NfItem, Phase, RunMode, Theme, WindowMode } from './types';
 import { TitleBar } from './components/TitleBar';
 import { MainView } from './components/MainView';
 import { OverlayView } from './components/OverlayView';
@@ -21,12 +21,23 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null); // aviso (não é erro), ex.: sobraram códigos
+  const [phase, setPhase] = useState<Phase | null>(null); // etapa em andamento (vem do main)
+  const [resumePhase, setResumePhase] = useState<Phase>('codes'); // etapa escolhida para continuar depois de pausar
+  const [runMode, setRunMode] = useState<RunMode>(() => {
+    const saved = localStorage.getItem('runMode');
+    return saved === 'quantities' || saved === 'codes' || saved === 'prices' ? saved : 'both';
+  });
 
   // Tema
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
     localStorage.setItem('theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem('runMode', runMode);
+  }, [runMode]);
 
   // Quando não está rodando, "começar no item" aponta para o primeiro item pendente (continua de onde parou)
   useEffect(() => {
@@ -43,19 +54,25 @@ export default function App() {
     const offFinished = window.api.onFinished(() => {
       setRunning(false);
       setPaused(false);
+      setPhase(null);
     });
     const offError = window.api.onError((msg) => setError(msg));
     const offStopped = window.api.onStopped(() => setError('Automação parada (Esc).'));
-    const offStuck = window.api.onStuck((msg) => {
-      setPaused(true); // a automação já pausou no main; Play/F1 retoma
-      setError(msg);
+    const offPhase = window.api.onPhase((p) => {
+      setPhase(p);
+      setResumePhase(p); // ao pausar, o seletor já começa na etapa atual
+    });
+    const offAutoPause = window.api.onAutoPause((msg) => {
+      setPaused(true); // já pausou no main; escolha a etapa e aperte Play/F1
+      setNotice(msg);
     });
     return () => {
       offProgress();
       offFinished();
       offError();
       offStopped();
-      offStuck();
+      offPhase();
+      offAutoPause();
     };
   }, []);
 
@@ -100,18 +117,22 @@ export default function App() {
   const play = (refocus: boolean) => {
     if (running && !paused) return; // já está rodando
     setError(null);
+    setNotice(null);
     if (running && paused) {
       setPaused(false);
-      void window.api.start(items, refocus); // retomar
+      void window.api.start(items, refocus, resumePhase); // retomar na etapa escolhida
       return;
     }
     if (items.length === 0) return;
     // Começa no item escolhido: os anteriores contam como já lançados; do escolhido em diante volta para "Aguardando"
+    // (no modo "só quantidades", voltam para "Código ok", pois os códigos já estão no NotWin)
     const from = Math.min(Math.max(startAt, 1), items.length) - 1;
-    const list = items.map((it, i) => ({ ...it, status: (i < from ? 'done' : 'waiting') as NfItem['status'] }));
+    const pending: NfItem['status'] = runMode === 'quantities' ? 'coded' : 'waiting';
+    const list = items.map((it, i) => ({ ...it, status: (i < from ? 'done' : pending) as NfItem['status'] }));
     setItems(list);
     setRunning(true);
-    void window.api.start(list, refocus);
+    setResumePhase(runMode === 'quantities' || runMode === 'prices' ? 'quantities' : 'codes');
+    void window.api.start(list, refocus, undefined, runMode);
   };
 
   const pause = () => {
@@ -123,6 +144,7 @@ export default function App() {
     setItems((prev) => prev.map((it) => ({ ...it, status: 'waiting' as const })));
     setStartAt(1);
     setError(null);
+    setNotice(null);
   };
 
   // F1 (atalho global vindo do main process) aciona o mesmo "Play" do botão
@@ -143,6 +165,12 @@ export default function App() {
           running={running}
           paused={paused}
           error={error}
+          notice={notice}
+          phase={phase}
+          resumePhase={resumePhase}
+          onResumePhase={setResumePhase}
+          runMode={runMode}
+          onRunMode={setRunMode}
           onReset={resetItems}
           startAt={startAt}
           onStartAt={setStartAt}
@@ -152,7 +180,18 @@ export default function App() {
           onPause={pause}
         />
       ) : (
-        <OverlayView items={items} running={running} paused={paused} error={error} onPlay={() => play(false)} onPause={pause} />
+        <OverlayView
+          items={items}
+          running={running}
+          paused={paused}
+          error={error}
+          phase={phase}
+          resumePhase={resumePhase}
+          onResumePhase={setResumePhase}
+          runMode={runMode}
+          onPlay={() => play(false)}
+          onPause={pause}
+        />
       )}
       </div>
     </div>

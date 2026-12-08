@@ -1,10 +1,14 @@
-export type ItemStatus = 'waiting' | 'typing' | 'done';
+export type ItemStatus = 'waiting' | 'coded' | 'typing' | 'done'; // coded = código digitado, falta a quantidade
+export type Phase = 'codes' | 'quantities'; // etapa 1 = códigos, etapa 2 = quantidades
+export type RunMode = 'both' | 'codes' | 'quantities' | 'prices'; // códigos e quantidades | só códigos | só quantidades | só venda
 export type WindowMode = 'main' | 'overlay';
 export type Theme = 'light' | 'dark';
 
 export interface NfItem {
   code: string;
   quantity: number;
+  /** Coluna "Venda" já com vírgula e sem "R$" (ex.: "10,2114"). Vazio quando a planilha/PDF não tem Venda. */
+  price?: string;
   status: ItemStatus;
 }
 
@@ -30,11 +34,16 @@ export interface Api {
   toggleMaximize(): void;
   onMaximizeChange(cb: (maximized: boolean) => void): () => void;
   onPlayHotkey(cb: () => void): () => void;
-  start(items: NfItem[], refocus: boolean): Promise<void>;
+  /**
+   * `phase` só vale ao retomar uma automação pausada: em qual etapa continuar.
+   * `mode` (só ao iniciar): o que digitar — códigos e quantidades (padrão), só códigos, só quantidades ou só venda.
+   */
+  start(items: NfItem[], refocus: boolean, phase?: Phase, mode?: RunMode): Promise<void>;
   pause(): void;
   onProgress(cb: (e: ProgressEvent) => void): () => void;
+  onPhase(cb: (phase: Phase) => void): () => void;
+  onAutoPause(cb: (message: string) => void): () => void;
   onFinished(cb: () => void): () => void;
   onError(cb: (message: string) => void): () => void;
   onStopped(cb: () => void): () => void;
-  onStuck(cb: (message: string) => void): () => void;
 }

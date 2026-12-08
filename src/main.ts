@@ -5,7 +5,14 @@ import started from 'electron-squirrel-startup';
 import { readItems, readSheetNames } from './excel';
 import { readPdfItems } from './pdf';
 import { NfAutomation } from './automation';
-import type { OpenedWorkbook, NfItem, WindowMode } from './types';
+import type { OpenedWorkbook, NfItem, WindowMode, Phase, RunMode } from './types';
+
+/** Ícone do app (P vermelho): pasta assets do projeto em desenvolvimento, ou ao lado do executável. */
+function resolveIcon(): string | undefined {
+  const file = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const candidates = [path.join(app.getAppPath(), 'assets', file), path.join(process.resourcesPath ?? '', file)];
+  return candidates.find((p) => fs.existsSync(p));
+}
 
 const isPdf = (filePath: string) => path.extname(filePath).toLowerCase() === '.pdf';
 
@@ -28,6 +35,7 @@ function resolvePreload() {
 function createWindow() {
   mainWindow = new BrowserWindow({
     ...MAIN_SIZE,
+    icon: resolveIcon(),
     minWidth: 680,
     minHeight: 480,
     frame: false,
@@ -107,8 +115,8 @@ ipcMain.on('win:toggle-maximize', () => {
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
   else mainWindow.maximize();
 });
-ipcMain.handle('automation:start', (_e, items: NfItem[], refocus: boolean) => {
-  void automation.start(items, refocus); // não bloqueia o invoke; progresso vai por eventos
+ipcMain.handle('automation:start', (_e, items: NfItem[], refocus: boolean, phase?: Phase, mode?: RunMode) => {
+  void automation.start(items, refocus, phase, mode ?? 'both'); // não bloqueia o invoke; progresso vai por eventos
 });
 ipcMain.on('automation:pause', () => automation.pause());
 
