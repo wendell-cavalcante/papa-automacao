@@ -1,7 +1,5 @@
 import * as XLSX from 'xlsx';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { readFileSafe } from './files';
 import type { NfItem } from './types';
 
 const START_ROW_INDEX = 3; // linha 4 (índice base 0)
@@ -13,30 +11,49 @@ const normalize = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, 
 /** Abas cujo nome contém FRUT ou HORT (ex.: "HORT PEDIDO", "FRUT JASP") leem a quantidade na coluna L. */
 const usesColumnL = (sheetName: string) => /FRUT|HORT/.test(normalize(sheetName));
 
-/** Lê o arquivo; se estiver bloqueado (ex.: aberto no Excel), lê uma cópia temporária. */
-function readFileSafe(filePath: string): Buffer {
-  try {
-    return fs.readFileSync(filePath);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code ?? '';
-    if (!['EBUSY', 'EPERM', 'EACCES'].includes(code)) throw err;
-    const tmp = path.join(os.tmpdir(), `nf-${Date.now()}${path.extname(filePath)}`);
-    fs.copyFileSync(filePath, tmp);
-    try {
-      return fs.readFileSync(tmp);
-    } finally {
-      fs.rmSync(tmp, { force: true });
-    }
-  }
-}
-
 // Funciona com .xlsx e .xlsm (habilitada para macro). Macros (VBA) nunca são executadas.
 function readWorkbook(filePath: string, opts: XLSX.ParsingOptions = {}) {
-  return XLSX.read(readFileSafe(filePath), { type: 'buffer', cellDates: false, ...opts });
+  return XLSX.read(readFileSafe(filePath), { type: 'buffer', cellDates: false, cellNF: true, ...opts });
 }
 
 export function readSheetNames(filePath: string): string[] {
   return readWorkbook(filePath, { bookSheets: true }).SheetNames;
+}
+
+/** Coluna "Venda": procura o cabeçalho ("NF VENDA" não conta). Se não achar, é a coluna logo antes do Pedido. */
+function findPriceCol(rows: unknown[][], qtyCol: number): number {
+  for (let r = 0; r < START_ROW_INDEX; r++) {
+    const row = rows[r] ?? [];
+    for (let c = 0; c < row.length; c++) {
+      const cell = row[c];
+      if (typeof cell === 'string' && normalize(cell) === 'VENDA') return c;
+    }
+  }
+  return qtyCol - 1;
+}
+
+/**
+ * Número como aparece na planilha, com vírgula e sem "R$" (ex.: 9,481 em formato 0,0000 → "9,4810").
+ * As casas decimais vêm do formato da célula; sem formato, até 4 casas.
+ */
+export function formatPrice(v: unknown, numFmt?: string): string | undefined {
+  const n = toNumber(v);
+  if (!Number.isFinite(n)) return undefined;
+  let maxDec = 4;
+  let minDec = 0;
+  if (numFmt && numFmt.toLowerCase() !== 'general') {
+    const section = numFmt.split(';')[0].replace(/"[^"]*"/g, '').replace(/\[[^\]]*\]/g, '');
+    const m = /\.([0#]+)/.exec(section);
+    maxDec = m ? m[1].length : 0;
+    minDec = m ? (m[1].match(/0/g) ?? []).length : 0;
+  }
+  let text = n.toFixed(maxDec);
+  if (text.includes('.')) {
+    let [int, dec] = text.split('.');
+    while (dec.length > minDec && dec.endsWith('0')) dec = dec.slice(0, -1);
+    text = dec ? `${int}.${dec}` : int;
+  }
+  return text.replace('.', ',');
 }
 
 function toNumber(v: unknown): number {
@@ -58,6 +75,7 @@ export function readItems(filePath: string, sheetName: string): NfItem[] {
 
   const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: null, blankrows: true });
   const qtyCol = usesColumnL(sheetName) ? COL_QTY_L : COL_QTY_K;
+  const priceCol = findPriceCol(rows, qtyCol);
 
   const items: NfItem[] = [];
   for (let i = START_ROW_INDEX; i < rows.length; i++) {
@@ -66,7 +84,9 @@ export function readItems(filePath: string, sheetName: string): NfItem[] {
     const code = rawCode === null || rawCode === undefined ? '' : String(rawCode).trim();
     const quantity = toNumber(row[qtyCol]);
     if (!code || !Number.isFinite(quantity) || quantity <= 0) continue; // ignora vazias / qtd <= 0
-    items.push({ code, quantity, status: 'waiting' });
+    const priceCell = ws[XLSX.utils.encode_cell({ r: i, c: priceCol })];
+    const price = formatPrice(row[priceCol], priceCell?.z === undefined ? undefined : String(priceCell.z));
+    items.push({ code, quantity, price, status: 'waiting' });
   }
   return items;
 }

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Theme } from '../types';
 import { MoonIcon, SunIcon } from './Icons';
 
@@ -9,7 +10,7 @@ interface Props {
 
 /** Seletor segmentado Claro / Escuro com "pílula" deslizante. */
 export function ThemeToggle({ theme, onChange, compact }: Props) {
-  const btn = (t: Theme, label: string, icon: JSX.Element) => (
+  const btn = (t: Theme, label: string, icon: ReactNode) => (
     <button
       onClick={() => onChange(t)}
       className={`relative z-10 flex items-center justify-center gap-1.5 rounded-md ${

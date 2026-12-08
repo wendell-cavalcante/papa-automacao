@@ -1,105 +1,98 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { globalShortcut, type BrowserWindow } from 'electron';
-import type { NfItem, ProgressEvent } from './types';
+import type { ItemStatus, NfItem, Phase, RunMode } from './types';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 // ===== Ajustes (ms / quantidades) =====
-const DELAY_FOCUS = 1000; // após devolver o foco ao NotWin
-const DELAY_AFTER_CODE = 350; // NotWin carregar o produto (depois da 1ª seta para a direita)
-const DELAY_BETWEEN_KEYS = 60; // entre uma seta e outra
-const DELAY_AFTER_ITEM = 200;
-const DELAY_BEFORE_ARROW = 200; // pausa entre digitar e apertar a seta
-const DELAY_NO_REFOCUS = 300; // espera ao iniciar sem mexer no foco (F1 / modo sobreposição)
+// Um pouco mais lento que o original para o NotWin não perder tecla (original: 500 / 150 / 300 / 15 / 80 / 5 / 10).
+// Se ainda errar, aumente; se estiver lento demais, diminua aos poucos.
+const DELAY_FOCUS = 600; // após devolver o foco ao NotWin
+const DELAY_NO_REFOCUS = 200; // espera ao iniciar sem mexer no foco (F1 / modo sobreposição)
+const DELAY_BEFORE_TYPING = 120; // espera depois de chegar na célula e ANTES de digitar (evita perder o "-")
+const DELAY_AFTER_PREFIX = 60; // espera depois de digitar o "-" e antes dos números do código
+const DELAY_AFTER_TYPING = 350; // espera depois de digitar um código ou uma quantidade
+const DELAY_BETWEEN_KEYS = 30; // entre uma seta e outra
+const DELAY_AFTER_ITEM = 120; // depois de descer para a próxima linha
+const KEY_HOLD = 15; // tempo com a tecla apertada (ms)
+const CHAR_GAP = 25; // intervalo entre um caractere e outro ao digitar (ms)
 const CODE_PREFIX = '-'; // sinal digitado junto (sem espaço) antes do código
 
 // Colunas entre Código e Quantidade: Descrição, NCM/SH, CEST, Cód.Benefício, CST, CFOP, Grp, Unid → 8 colunas
-const RIGHTS_TO_QTY = 9; // setas → do Código até a Quantidade
-const LEFTS_TO_CODE = 9; // setas ← da Quantidade até o Código (na linha de baixo)
+const COLS_TO_QTY = 9; // setas → do Código até a Quantidade (e ← na volta)
 
-// ===== Detecção de "setas travadas" =====
-// Compara um print da janela do NotWin antes e depois da seta. Se quase nada mudou, o cursor não andou.
-const WAIT_AFTER_ARROW = 180; // ms para a tela redesenhar depois da seta
-const MIN_CHANGED_PIXELS = 100; // menos pixels diferentes que isso = cursor parado (o piscar do cursor muda ~20)
-const STUCK_TIMEOUT_MS = 5000; // tempo máximo (5 segundos) insistindo na seta antes de pausar
-const RETRY_INTERVAL_MS = 250; // intervalo entre tentativas enquanto estiver travado
-
-type Key = 'RIGHT' | 'LEFT' | 'DOWN';
-
-// Setas enviadas como teclas "estendidas", iguais às do teclado físico: [código virtual, scan code]
-const ARROWS: Record<Key, [number, number]> = { RIGHT: [39, 77], LEFT: [37, 75], DOWN: [40, 80] };
-
-class StuckError extends Error {
-  constructor(public where: string) {
-    super(`Setas travadas (${where})`);
-  }
-}
+type Key = 'RIGHT' | 'LEFT' | 'DOWN' | 'UP';
+const VK: Record<Key, number> = { RIGHT: 39, LEFT: 37, DOWN: 40, UP: 38 };
+type Col = 'code' | 'qty';
 
 // Script do PowerShell persistente (enviado em Base64: sem problemas de aspas).
+// Tudo é enviado por keybd_event (teclado "de verdade"): nada de SendKeys, que mexia no Num Lock.
+// O estado do Num Lock é conferido depois de cada digitação/seta e restaurado se mudar.
 const PS_BOOT = `
 $sh = New-Object -ComObject WScript.Shell
-$sig = @'
-[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
-'@
-Add-Type -MemberDefinition $sig -Name K -Namespace W
 $cs = @'
 using System;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 namespace W {
-  public static class Cap {
-    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-    public static byte[] Grab() {
-      try {
-        RECT r;
-        GetWindowRect(GetForegroundWindow(), out r);
-        int w = Math.Max(1, r.Right - r.Left);
-        int h = Math.Max(1, r.Bottom - r.Top);
-        using (Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb)) {
-          using (Graphics g = Graphics.FromImage(bmp)) { g.CopyFromScreen(r.Left, r.Top, 0, 0, new Size(w, h)); }
-          BitmapData d = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-          byte[] bytes = new byte[d.Stride * h];
-          Marshal.Copy(d.Scan0, bytes, 0, bytes.Length);
-          bmp.UnlockBits(d);
-          return bytes;
-        }
-      } catch { return new byte[0]; }
+  public static class Nt {
+    public static int Hold = ${KEY_HOLD};
+    public static int Gap = ${CHAR_GAP};
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] static extern short VkKeyScan(char ch);
+    [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+    [DllImport("user32.dll")] static extern short GetKeyState(int vk);
+
+    // Aperta e solta uma tecla. ext = true para setas (tecla "estendida", igual ao teclado físico)
+    public static void Tap(byte vk, bool ext) {
+      byte scan = (byte)MapVirtualKey(vk, 0);
+      uint f = ext ? 1u : 0u;
+      keybd_event(vk, scan, f, UIntPtr.Zero);
+      System.Threading.Thread.Sleep(Hold);
+      keybd_event(vk, scan, f | 2u, UIntPtr.Zero);
     }
-    public static int Diff(byte[] a, byte[] b) {
-      if (a.Length == 0 || a.Length != b.Length) return int.MaxValue;
-      int n = 0;
-      for (int i = 0; i + 2 < a.Length; i += 4) { if (a[i] != b[i] || a[i + 1] != b[i + 1] || a[i + 2] != b[i + 2]) n++; }
-      return n;
+
+    // Digita o texto tecla por tecla (fileira de números do teclado, não o teclado numérico)
+    public static void TypeText(string s) {
+      foreach (char c in s) {
+        short k = VkKeyScan(c);
+        if (k == -1) continue;
+        byte vk = (byte)(k & 0xFF);
+        bool shift = ((k >> 8) & 1) != 0;
+        if (shift) { keybd_event(0x10, 0x2A, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(15); }
+        Tap(vk, false);
+        if (shift) keybd_event(0x10, 0x2A, 2, UIntPtr.Zero);
+        System.Threading.Thread.Sleep(Gap);
+      }
     }
+
+    public static bool NumLockOn() { return (GetKeyState(0x90) & 1) != 0; }
+    public static void ToggleNumLock() { Tap(0x90, true); }
   }
 }
 '@
-try { Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Drawing } catch {}
-function PressDiff($vk, $scan, $wait) {
-  $a = [W.Cap]::Grab()
-  [W.K]::keybd_event($vk, $scan, 1, [UIntPtr]::Zero)
-  Start-Sleep -Milliseconds 15
-  [W.K]::keybd_event($vk, $scan, 3, [UIntPtr]::Zero)
-  Start-Sleep -Milliseconds $wait
-  [W.Cap]::Diff($a, [W.Cap]::Grab())
-}
+$global:nterr = ''
+try { Add-Type -TypeDefinition $cs -ErrorAction Stop } catch { $global:nterr = $_.Exception.Message }
+function NtOk { if ($global:nterr -eq '') { 'OK' } else { $global:nterr } }
+function NtNumBase { $global:num0 = [W.Nt]::NumLockOn() }
+function NtNumFix { if ([W.Nt]::NumLockOn() -ne $global:num0) { [W.Nt]::ToggleNumLock() } }
+function NtType($t) { [W.Nt]::TypeText($t); NtNumFix }
+function NtPress($vk, $n, $gap) { for ($i = 0; $i -lt $n; $i++) { [W.Nt]::Tap($vk, $true); Start-Sleep -Milliseconds $gap }; NtNumFix }
 [Console]::Out.WriteLine('READY')
 while (($l = [Console]::In.ReadLine()) -ne $null) {
   try { $o = Invoke-Expression $l; if ($null -ne $o) { [Console]::Out.WriteLine((($o | Out-String).Trim())) } } catch {}
-  [Console]::Out.WriteLine('OK')
+  [Console]::Out.WriteLine('__NT_END__')
 }
 `;
 
 /** Teclado via processo PowerShell persistente (sem módulos nativos). */
-class PowerShellKeyboard {
+export class PowerShellKeyboard {
   private proc: ChildProcessWithoutNullStreams;
   private buffer = '';
   private collected: string[] = [];
   private waiters: Array<(out: string) => void> = [];
   private readyPromise: Promise<void>;
+  private errText = '';
+  dead = false;
 
   constructor() {
     const encoded = Buffer.from(PS_BOOT, 'utf16le').toString('base64');
@@ -107,14 +100,32 @@ class PowerShellKeyboard {
       windowsHide: true,
     });
     let resolveReady!: () => void;
-    this.readyPromise = new Promise((r) => (resolveReady = r));
+    let rejectReady!: (e: Error) => void;
+    this.readyPromise = new Promise((res, rej) => {
+      resolveReady = res;
+      rejectReady = rej;
+    });
+    this.proc.stderr.on('data', (c: Buffer) => {
+      this.errText = (this.errText + c.toString()).slice(-400);
+    });
+    this.proc.on('error', (e) => {
+      this.dead = true;
+      rejectReady(e);
+    });
+    this.proc.on('exit', () => {
+      this.dead = true;
+      rejectReady(new Error(`O PowerShell fechou. ${this.errText}`.trim()));
+      for (const w of this.waiters.splice(0)) w(''); // não deixa nada esperando para sempre
+    });
     this.proc.stdout.on('data', (chunk: Buffer) => {
       this.buffer += chunk.toString();
       const lines = this.buffer.split(/\r?\n/);
       this.buffer = lines.pop() ?? '';
       for (const line of lines) {
-        if (line === 'READY') resolveReady();
-        else if (line === 'OK') {
+        if (line === 'READY') {
+          this.collected = []; // descarta qualquer texto solto que veio antes
+          resolveReady();
+        } else if (line === '__NT_END__') {
           const out = this.collected.join('\n');
           this.collected = [];
           this.waiters.shift()?.(out);
@@ -127,6 +138,10 @@ class PowerShellKeyboard {
     return this.readyPromise;
   }
 
+  lastError() {
+    return this.errText.trim();
+  }
+
   private run(cmd: string) {
     return new Promise<string>((resolve) => {
       this.waiters.push(resolve);
@@ -134,41 +149,30 @@ class PowerShellKeyboard {
     });
   }
 
-  private sendKeys(keys: string) {
-    return this.run(`$sh.SendKeys('${keys.replace(/'/g, "''")}')`);
+  /** 'OK' se o helper do teclado compilou; senão, a mensagem de erro. */
+  async status() {
+    return (await this.run('NtOk')).trim();
   }
 
   activate(title: string) {
     return this.run(`$null = $sh.AppActivate('${title.replace(/'/g, "''")}')`);
   }
 
-  typeText(text: string) {
-    return this.sendKeys(text.replace(/[+^%~(){}[\]]/g, '{$&}')); // escapa chars especiais do SendKeys
+  async typeText(text: string) {
+    await this.run(`NtType '${text.replace(/'/g, "''")}'`);
   }
 
-  /** Aperta a seta `times` vezes, sem verificar. */
+  /** Aperta a seta `times` vezes (tudo em um único comando, com pausa fixa entre as teclas). */
   async press(key: Key, times = 1) {
-    const [vk, scan] = ARROWS[key];
-    for (let i = 0; i < times; i++) {
-      await this.run(
-        `[W.K]::keybd_event(${vk},${scan},1,[UIntPtr]::Zero); Start-Sleep -Milliseconds 15; [W.K]::keybd_event(${vk},${scan},3,[UIntPtr]::Zero)`,
-      );
-      await sleep(DELAY_BETWEEN_KEYS);
-    }
+    if (times > 0) await this.run(`NtPress ${VK[key]} ${times} ${DELAY_BETWEEN_KEYS}`);
   }
 
-  /** Aperta a seta uma vez e confere se a tela mudou. Retorna false se o cursor parece parado. */
-  async pressChecked(key: Key): Promise<boolean> {
-    const [vk, scan] = ARROWS[key];
-    const out = (await this.run(`PressDiff ${vk} ${scan} ${WAIT_AFTER_ARROW}`)).trim();
-    if (out === '') {
-      // verificação indisponível (ex.: falha ao compilar o helper): aperta normalmente e segue sem checar
-      await this.press(key, 1);
-      return true;
-    }
-    await sleep(DELAY_BETWEEN_KEYS);
-    const diff = Number(out);
-    return !Number.isFinite(diff) || diff >= MIN_CHANGED_PIXELS;
+  numBase() {
+    return this.run('NtNumBase');
+  }
+
+  numFix() {
+    return this.run('NtNumFix');
   }
 
   dispose() {
@@ -183,6 +187,9 @@ export class NfAutomation {
   private stopRequested = false;
   private stoppedByUser = false;
   private refocus = false; // true = traz o NotWin para frente (AppActivate) antes de digitar
+  private requestedPhase: Phase | null = null; // etapa escolhida ao retomar depois de pausar
+  private mode: RunMode = 'both'; // both = códigos e quantidades; codes = só códigos; quantities = só quantidades; prices = só venda
+  private pos: { row: number; col: Col } = { row: 0, col: 'code' }; // onde o app acha que o cursor está no NotWin
 
   constructor(private getWindow: () => BrowserWindow | null) {}
 
@@ -201,63 +208,36 @@ export class NfAutomation {
     }
   }
 
-  /** Ponto de parada entre itens (o cursor fica sempre no Código da próxima linha). Retorna false se parou. */
+  /** Ponto de parada entre itens. Espera enquanto estiver pausado. Retorna false se foi parado (Esc). */
   private async checkpoint(): Promise<boolean> {
     let wasPaused = false;
     while (this.isPaused && !this.stopRequested) {
       wasPaused = true;
-      await sleep(80);
+      await sleep(50);
     }
     if (this.stopRequested) return false;
     if (wasPaused) await this.focusNotWin(); // retomar: devolve foco ao NotWin
     return true;
   }
 
-  /** Aperta a seta `times` vezes; a última é conferida e insistida por até STUCK_TIMEOUT_MS se travar. */
-  private async move(kb: PowerShellKeyboard, key: Key, times: number, where: string) {
-    if (times > 1) await kb.press(key, times - 1);
-
-    const deadline = Date.now() + STUCK_TIMEOUT_MS;
-    while (true) {
-      if (this.stopRequested) return;
-
-      // Tenta apertar a seta e verifica se a tela mudou
-      if (await kb.pressChecked(key)) return;
-
-      // Se já passou o tempo limite sem conseguir andar, dispara o erro e pausa
-      if (Date.now() >= deadline) {
-        throw new StuckError(where);
-      }
-
-      // Aguarda um pouco antes de tentar apertar a mesma seta novamente
-      await sleep(RETRY_INTERVAL_MS);
+  /** Leva o cursor até a linha/coluna pedida, a partir de onde ele está (UP/DOWN e depois LEFT/RIGHT). */
+  private async goto(row: number, col: Col) {
+    const kb = this.kb!;
+    const dv = row - this.pos.row;
+    if (dv !== 0) await kb.press(dv > 0 ? 'DOWN' : 'UP', Math.abs(dv));
+    this.pos.row = row;
+    if (col !== this.pos.col) {
+      await kb.press(col === 'qty' ? 'RIGHT' : 'LEFT', COLS_TO_QTY);
+      this.pos.col = col;
     }
   }
 
-  private async typeItem(kb: PowerShellKeyboard, code: string, quantity: number) {
-    // 1) Código (o cursor já deve estar na coluna Código da linha)
-    await kb.typeText(CODE_PREFIX + code);
-    await sleep(DELAY_BEFORE_ARROW);
-
-    // 2) Setas → até a coluna Quantidade
-    await this.move(kb, 'RIGHT', 1, 'saindo da coluna Código');
-    await sleep(DELAY_AFTER_CODE); // NotWin carrega o produto
-    await this.move(kb, 'RIGHT', RIGHTS_TO_QTY - 1, 'indo para a coluna Quantidade');
-
-    // 3) Quantidade
-    await kb.typeText(String(quantity).replace('.', ','));
-    await sleep(DELAY_BEFORE_ARROW);
-
-    // 4) Desce uma linha e volta (←) até a coluna Código
-    await this.move(kb, 'DOWN', 1, 'descendo de linha');
-    await this.move(kb, 'LEFT', LEFTS_TO_CODE, 'voltando para a coluna Código');
-    await sleep(DELAY_AFTER_ITEM);
-  }
-
-  async start(items: NfItem[], refocus: boolean) {
+  async start(items: NfItem[], refocus: boolean, phaseOnResume?: Phase, mode: RunMode = 'both') {
     this.refocus = refocus;
     if (this.isRunning) {
-      this.isPaused = false; // retomar
+      // retomar depois de pausar, na etapa escolhida
+      if (phaseOnResume) this.requestedPhase = phaseOnResume;
+      this.isPaused = false;
       return;
     }
     if (process.platform !== 'win32') {
@@ -270,55 +250,121 @@ export class NfAutomation {
     this.isPaused = false;
     this.stopRequested = false;
     this.stoppedByUser = false;
+    this.requestedPhase = null;
+    this.mode = mode;
 
     // Esc para parar: só fica ativo enquanto a automação roda
     globalShortcut.register('Escape', () => this.stop());
 
     const total = items.length;
-    let done = items.filter((i) => i.status === 'done').length;
-    const queue = items.map((_, i) => i).filter((i) => items[i].status !== 'done');
+    // 'typing' que sobrou de uma execução anterior volta para 'waiting'
+    const status: ItemStatus[] = items.map((i) => (i.status === 'typing' ? 'waiting' : i.status));
+    const emit = (index: number, st: ItemStatus) => {
+      status[index] = st;
+      const done = status.filter((s) => s === 'done').length;
+      this.send('automation:progress', { index, status: st, done, total });
+    };
 
     try {
-      this.kb ??= new PowerShellKeyboard();
+      if (!this.kb || this.kb.dead) this.kb = new PowerShellKeyboard();
       const kb = this.kb;
       await kb.ready();
+      const st = await kb.status();
+      if (st !== 'OK') throw new Error(`Falha ao preparar o teclado: ${st || kb.lastError() || 'sem detalhes'}`);
+      await kb.numBase(); // guarda o estado do Num Lock para devolver igual no fim
       await this.focusNotWin();
 
-      let q = 0;
-      while (q < queue.length) {
+      // O cursor deve estar na coluna Código da primeira linha ainda sem código
+      // (ou, se todos os códigos já foram digitados, na linha logo depois do último).
+      // No modo "só quantidades": o usuário se posiciona na coluna Quantidade da primeira linha
+      // pendente (qualquer coluna serve, o app não se desloca para os lados: só digita e desce).
+      const firstWaiting = status.indexOf('waiting');
+      const firstPending = status.findIndex((s) => s !== 'done');
+      // O modo "só venda" funciona igual ao de quantidades: o usuário se posiciona na coluna Venda.
+      const onePhase = this.mode === 'quantities' || this.mode === 'prices'; // uma coluna só, sem se deslocar
+      if (onePhase) this.pos = { row: firstPending === -1 ? 0 : firstPending, col: 'qty' };
+      else this.pos = { row: firstWaiting === -1 ? total : firstWaiting, col: 'code' };
+
+      let phase: Phase = onePhase ? 'quantities' : this.mode === 'codes' ? 'codes' : firstWaiting === -1 ? 'quantities' : 'codes';
+      this.send('automation:phase', phase);
+
+      while (true) {
+        // pausa / parada entre itens
         if (!(await this.checkpoint())) break;
 
-        const index = queue[q];
-        const { code, quantity } = items[index];
-        const emit = (status: ProgressEvent['status']) => this.send('automation:progress', { index, status, done, total });
-
-        emit('typing');
-        try {
-          await this.typeItem(kb, code, quantity);
-        } catch (err) {
-          if (err instanceof StuckError) {
-            // Pausa na hora. Ao retomar (Play/F1), o mesmo item é refeito do começo.
-            emit('waiting');
-            this.isPaused = true;
-            this.send(
-              'automation:stuck',
-              `Setas travadas (${err.where}). Pausado: deixe o cursor no Código da linha (apague o que foi digitado) e aperte Play ou F1.`,
-            );
-            continue;
+        // se o usuário escolheu outra etapa ao retomar, troca agora
+        if (this.requestedPhase) {
+          if (this.mode === 'both' && this.requestedPhase !== phase) {
+            phase = this.requestedPhase;
+            this.send('automation:phase', phase);
           }
-          throw err;
+          this.requestedPhase = null;
         }
 
-        done++;
-        q++;
-        emit('done');
+        const next =
+          onePhase
+            ? status.findIndex((s) => s !== 'done') // só quantidades / só venda: qualquer item que ainda não terminou
+            : this.mode === 'codes'
+              ? status.indexOf('waiting') // só códigos: itens ainda sem código
+              : status.indexOf(phase === 'codes' ? 'waiting' : 'coded');
+
+        if (next === -1 && this.mode !== 'both') break; // nada mais a digitar neste modo
+
+        if (next === -1) {
+          if (phase === 'codes') {
+            if (!status.includes('coded')) break; // nada mais a fazer
+            phase = 'quantities'; // terminou os códigos: segue para as quantidades
+            this.send('automation:phase', phase);
+            continue;
+          }
+          // quantidades concluídas
+          if (!status.includes('waiting')) break;
+          // ainda sobraram códigos a digitar: pausa e deixa o usuário decidir
+          phase = 'codes';
+          this.send('automation:phase', phase);
+          this.isPaused = true;
+          this.send(
+            'automation:autopause',
+            'Quantidades concluídas, mas ainda faltam códigos. Escolha a etapa e aperte Play ou F1 para continuar.',
+          );
+          continue;
+        }
+
+        const { code, quantity, price } = items[next];
+        emit(next, 'typing');
+
+        await this.goto(next, phase === 'codes' ? 'code' : 'qty');
+        await sleep(DELAY_BEFORE_TYPING); // deixa o NotWin assentar na célula antes da primeira tecla
+        if (phase === 'codes') {
+          await kb.typeText(CODE_PREFIX); // "-" sozinho, com pausa, para não ser engolido
+          await sleep(DELAY_AFTER_PREFIX);
+          await kb.typeText(code);
+        } else if (this.mode === 'prices') {
+          // valor da coluna Venda com vírgula, sem "R$"; item sem Venda: não digita nada, só desce a linha
+          if (price) await kb.typeText(price);
+        } else {
+          await kb.typeText(String(quantity).replace('.', ','));
+        }
+        await sleep(DELAY_AFTER_TYPING);
+        await kb.press('DOWN', 1); // desce para a próxima linha (confirma o campo)
+        this.pos.row = next + 1;
+        await sleep(DELAY_AFTER_ITEM);
+
+        // só códigos: o item termina aqui ("Concluído"); com as duas etapas, o código deixa o item em "Código ok"
+        emit(next, phase === 'codes' && this.mode === 'both' ? 'coded' : 'done');
       }
     } catch (err) {
       this.send('automation:error', err instanceof Error ? err.message : String(err));
     } finally {
       globalShortcut.unregister('Escape');
+      try {
+        await this.kb?.numFix(); // garante o Num Lock como estava antes
+      } catch {
+        /* ignora */
+      }
       this.isRunning = false;
       this.isPaused = false;
+      this.requestedPhase = null;
       if (this.stoppedByUser) this.send('automation:stopped');
       this.send('automation:finished');
     }

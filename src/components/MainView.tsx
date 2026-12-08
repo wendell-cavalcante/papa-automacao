@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import type { NfItem } from '../types';
+import type { NfItem, Phase, RunMode } from '../types';
 import { Tabs } from './Tabs';
 import { FileSelector } from './FileSelector';
 import { ItemsTable } from './ItemsTable';
-import { Controls, progressMessage } from './Controls';
+import { Controls, progressMessage, progressPercent } from './Controls';
+import { PhasePicker } from './PhasePicker';
+import { ModePicker } from './ModePicker';
 
 interface Props {
   fileName: string | null;
@@ -13,7 +15,15 @@ interface Props {
   running: boolean;
   paused: boolean;
   error: string | null;
+  notice: string | null;
+  phase: Phase | null;
+  resumePhase: Phase;
+  onResumePhase: (p: Phase) => void;
+  runMode: RunMode;
+  onRunMode: (m: RunMode) => void;
   onReset: () => void;
+  startAt: number;
+  onStartAt: (n: number) => void;
   onPick: () => void;
   onSheet: (name: string) => void;
   onPlay: () => void;
@@ -23,7 +33,19 @@ interface Props {
 export function MainView(p: Props) {
   const [tab, setTab] = useState('Lançar NF');
   const total = p.items.length;
-  const done = p.items.filter((i) => i.status === 'done').length;
+  const notice = p.error ?? p.notice;
+  const noPrice = p.items.filter((i, idx) => idx + 1 >= p.startAt && !i.price).length;
+  const idleHint =
+    p.runMode === 'quantities'
+      ? ` · cursor na coluna Quantidade do item ${p.startAt} · F1 para iniciar`
+      : p.runMode === 'prices'
+        ? ` · cursor na coluna Venda do item ${p.startAt} · F1 para iniciar` +
+          (noPrice > 0 ? ` · atenção: ${noPrice} ${noPrice === 1 ? 'item sem Venda será pulado' : 'itens sem Venda serão pulados'}` : '')
+        : ' · F1 para iniciar';
+  const text =
+    notice ??
+    progressMessage(p.items, p.running, p.phase, p.runMode) +
+      (p.running && !p.paused ? ' · Esc para parar' : p.paused ? ' · Pausado' : total > 0 ? idleHint : '');
 
   return (
     <>
@@ -39,14 +61,23 @@ export function MainView(p: Props) {
             onPick={p.onPick}
             canReset={!p.running && p.items.some((i) => i.status !== 'waiting')}
             onReset={p.onReset}
+            startAt={p.startAt}
+            total={total}
+            onStartAt={p.onStartAt}
             onSheet={p.onSheet}
           />
+          <div className="flex items-center gap-2 text-xs text-muted">
+            Digitar: <ModePicker value={p.runMode} onChange={p.onRunMode} disabled={p.running} />
+          </div>
           <ItemsTable
             items={p.items}
+            startAt={p.startAt}
+            showPrice={p.runMode === 'prices'}
+            onPickStart={p.running ? undefined : p.onStartAt}
             emptyMessage={
               p.fileName
-                ? 'Nenhum item encontrado nesta aba (código na coluna C e quantidade maior que 0, a partir da linha 4).'
-                : 'Escolha um arquivo Excel para carregar os itens.'
+                ? 'Nenhum item encontrado neste arquivo (planilha: código na coluna C e quantidade maior que 0, a partir da linha 4; PDF: linhas com Código Loja e Pedido).'
+                : 'Escolha uma planilha Excel ou um PDF para carregar os itens.'
             }
           />
         </main>
@@ -58,11 +89,21 @@ export function MainView(p: Props) {
 
       <footer className="flex shrink-0 items-center gap-4 border-t border-line bg-surface px-4 py-3">
         <div className="min-w-0 flex-1">
-          <div className="mb-2 truncate text-sm" title={p.error ?? undefined}>{p.error ?? progressMessage(done, total) + (p.running && !p.paused ? ' · Esc para parar' : total > 0 ? ' · F1 para iniciar' : '')}</div>
+          <div
+            className={`mb-2 text-sm ${notice ? 'max-h-12 select-text overflow-auto text-xs leading-snug' : 'truncate'}`}
+            title={notice ?? undefined}
+          >
+            {text}
+          </div>
+          {p.running && p.paused && p.runMode === 'both' && (
+            <div className="mb-2 flex items-center gap-2 text-xs text-muted">
+              Continuar com: <PhasePicker value={p.resumePhase} onChange={p.onResumePhase} />
+            </div>
+          )}
           <div className="h-1.5 overflow-hidden rounded-full bg-line">
             <div
               className="h-full rounded-full bg-danger transition-[width] duration-500 ease-out"
-              style={{ width: total ? `${(done / total) * 100}%` : '0%' }}
+              style={{ width: `${progressPercent(p.items)}%` }}
             />
           </div>
         </div>

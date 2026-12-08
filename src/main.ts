@@ -3,8 +3,18 @@ import path from 'node:path';
 import fs from 'node:fs';
 import started from 'electron-squirrel-startup';
 import { readItems, readSheetNames } from './excel';
+import { readPdfItems } from './pdf';
 import { NfAutomation } from './automation';
-import type { OpenedWorkbook, NfItem, WindowMode } from './types';
+import type { OpenedWorkbook, NfItem, WindowMode, Phase, RunMode } from './types';
+
+/** Ícone do app (P vermelho): pasta assets do projeto em desenvolvimento, ou ao lado do executável. */
+function resolveIcon(): string | undefined {
+  const file = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  const candidates = [path.join(app.getAppPath(), 'assets', file), path.join(process.resourcesPath ?? '', file)];
+  return candidates.find((p) => fs.existsSync(p));
+}
+
+const isPdf = (filePath: string) => path.extname(filePath).toLowerCase() === '.pdf';
 
 if (started) app.quit();
 
@@ -25,6 +35,7 @@ function resolvePreload() {
 function createWindow() {
   mainWindow = new BrowserWindow({
     ...MAIN_SIZE,
+    icon: resolveIcon(),
     minWidth: 680,
     minHeight: 480,
     frame: false,
@@ -80,15 +91,22 @@ function applyWindowMode(mode: WindowMode) {
 ipcMain.handle('excel:open', async (): Promise<OpenedWorkbook | null> => {
   const opts = {
     properties: ['openFile' as const],
-    filters: [{ name: 'Planilhas Excel (inclui habilitadas para macro)', extensions: ['xlsm', 'xlsx', 'xlsb', 'xls'] }],
+    filters: [
+      { name: 'Planilhas Excel (inclui macro) e PDF', extensions: ['xlsm', 'xlsx', 'xlsb', 'xls', 'pdf'] },
+      { name: 'Todos os arquivos', extensions: ['*'] },
+    ],
   };
   const result = mainWindow ? await dialog.showOpenDialog(mainWindow, opts) : await dialog.showOpenDialog(opts);
   if (result.canceled || !result.filePaths[0]) return null;
   const filePath = result.filePaths[0];
-  return { filePath, fileName: path.basename(filePath), sheetNames: readSheetNames(filePath) };
+  const fileName = path.basename(filePath);
+  if (isPdf(filePath)) return { filePath, fileName, sheetNames: ['PDF'] }; // PDF não tem abas
+  return { filePath, fileName, sheetNames: readSheetNames(filePath) };
 });
 
-ipcMain.handle('excel:read', (_e, filePath: string, sheetName: string): NfItem[] => readItems(filePath, sheetName));
+ipcMain.handle('excel:read', async (_e, filePath: string, sheetName: string): Promise<NfItem[]> =>
+  isPdf(filePath) ? readPdfItems(filePath) : readItems(filePath, sheetName),
+);
 ipcMain.handle('win:mode', (_e, mode: WindowMode) => applyWindowMode(mode));
 ipcMain.on('win:close', () => mainWindow?.close());
 ipcMain.on('win:minimize', () => mainWindow?.minimize());
@@ -97,8 +115,8 @@ ipcMain.on('win:toggle-maximize', () => {
   if (mainWindow.isMaximized()) mainWindow.unmaximize();
   else mainWindow.maximize();
 });
-ipcMain.handle('automation:start', (_e, items: NfItem[], refocus: boolean) => {
-  void automation.start(items, refocus); // não bloqueia o invoke; progresso vai por eventos
+ipcMain.handle('automation:start', (_e, items: NfItem[], refocus: boolean, phase?: Phase, mode?: RunMode) => {
+  void automation.start(items, refocus, phase, mode ?? 'both'); // não bloqueia o invoke; progresso vai por eventos
 });
 ipcMain.on('automation:pause', () => automation.pause());
 

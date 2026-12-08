@@ -9,11 +9,10 @@ const stroke = {
   strokeLinejoin: 'round' as const,
 };
 
+// Logo: "P" vermelho em negrito (Montserrat ExtraBold convertida em contorno, não depende de fonte instalada)
 export const LogoIcon = ({ className = 'h-7 w-7' }: P) => (
-  <svg {...stroke} strokeWidth={2} className={`text-danger ${className}`}>
-    <path d="M6 3h8l5 5v13H6z" />
-    <path d="M14 3v5h5" />
-    <path d="M9.5 15h5" />
+  <svg viewBox="0 0 100 100" fill="currentColor" className={`text-danger ${className}`}>
+    <path d="M9.77 94.64V5.36H50.49Q62.76 5.36 71.66 9.34Q80.56 13.32 85.4 20.75Q90.23 28.18 90.23 38.36Q90.23 48.49 85.4 55.88Q80.56 63.27 71.66 67.29Q62.76 71.32 50.49 71.32H23.78L35.04 60.3V94.64ZM35.04 63.06 23.78 51.39H49.02Q56.93 51.39 60.84 47.93Q64.75 44.47 64.75 38.36Q64.75 32.2 60.84 28.75Q56.93 25.29 49.02 25.29H23.78L35.04 13.62Z" />
   </svg>
 );
 

@@ -1,7 +1,7 @@
 {
   "name": "nf-automatica",
   "productName": "nf-automatica",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "My Electron application description",
   "keywords": [],
@@ -34,19 +34,20 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.7.1",
-    "electron": "45.5.0",
+    "electron": "45.6.1",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.19",
     "typescript": "^6.0.3",
-    "vite": "^8.4.0"
+    "vite": "^8.4.1"
   },
   "dependencies": {
     "electron-squirrel-startup": "^1.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "xlsx": "^0.18.5"
+    "unpdf": "^2.2.3",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "allowScripts": {
     "electron-winstaller@5.4.4": true

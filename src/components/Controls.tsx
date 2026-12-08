@@ -1,3 +1,4 @@
+import type { NfItem, Phase, RunMode } from '../types';
 import { PauseIcon, PlayIcon } from './Icons';
 
 interface Props {
@@ -36,8 +37,22 @@ export function Controls({ running, paused, canPlay, onPlay, onPause }: Props) {
   );
 }
 
-export function progressMessage(done: number, total: number) {
+export function progressMessage(items: NfItem[], running: boolean, phase: Phase | null, runMode: RunMode = 'both') {
+  const total = items.length;
   if (total === 0) return 'Nenhum item carregado';
+  const coded = items.filter((i) => i.status === 'coded' || i.status === 'done').length;
+  const done = items.filter((i) => i.status === 'done').length;
+  if (running && phase === 'codes') return `Códigos: ${coded} de ${total}`;
+  if (running && phase === 'quantities') return `${runMode === 'prices' ? 'Vendas' : 'Quantidades'}: ${done} de ${total}`;
   if (done === total) return `Concluído: ${total} itens`;
   return `Faltam ${total - done} de ${total} itens`;
+}
+
+/** Barra de progresso: metade para os códigos, metade para as quantidades. */
+export function progressPercent(items: NfItem[]) {
+  const total = items.length;
+  if (total === 0) return 0;
+  const coded = items.filter((i) => i.status === 'coded' || i.status === 'done').length;
+  const done = items.filter((i) => i.status === 'done').length;
+  return ((coded + done) / (2 * total)) * 100;
 }
