@@ -1,9 +1,9 @@
 {
   "name": "nf-automatica",
-  "productName": "nf-automatica",
+  "productName": "Papa Automação",
   "version": "1.0.1",
   "private": true,
-  "description": "My Electron application description",
+  "description": "Papa Automação",
   "keywords": [],
   "license": "MIT",
   "author": {

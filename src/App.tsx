@@ -26,7 +26,7 @@ export default function App() {
   const [resumePhase, setResumePhase] = useState<Phase>('codes'); // etapa escolhida para continuar depois de pausar
   const [runMode, setRunMode] = useState<RunMode>(() => {
     const saved = localStorage.getItem('runMode');
-    return saved === 'quantities' || saved === 'codes' || saved === 'prices' ? saved : 'both';
+    return saved === 'quantities' || saved === 'codes' || saved === 'prices' || saved === 'internal' ? saved : 'both';
   });
 
   // Tema
@@ -125,13 +125,11 @@ export default function App() {
     }
     if (items.length === 0) return;
     // Começa no item escolhido: os anteriores contam como já lançados; do escolhido em diante volta para "Aguardando"
-    // (no modo "só quantidades", voltam para "Código ok", pois os códigos já estão no NotWin)
     const from = Math.min(Math.max(startAt, 1), items.length) - 1;
-    const pending: NfItem['status'] = runMode === 'quantities' ? 'coded' : 'waiting';
-    const list = items.map((it, i) => ({ ...it, status: (i < from ? 'done' : pending) as NfItem['status'] }));
+    const list = items.map((it, i) => ({ ...it, status: (i < from ? 'done' : 'waiting') as NfItem['status'] }));
     setItems(list);
     setRunning(true);
-    setResumePhase(runMode === 'quantities' || runMode === 'prices' ? 'quantities' : 'codes');
+    setResumePhase(runMode === 'quantities' || runMode === 'prices' || runMode === 'internal' ? 'quantities' : 'codes');
     void window.api.start(list, refocus, undefined, runMode);
   };
 
@@ -145,6 +143,13 @@ export default function App() {
     setStartAt(1);
     setError(null);
     setNotice(null);
+  };
+
+  // Cada modo tem o seu próprio progresso: ao trocar de modo, tudo volta para "Aguardando" (do zero, desde a primeira linha)
+  const changeMode = (m: RunMode) => {
+    if (m === runMode) return;
+    setRunMode(m);
+    resetItems();
   };
 
   // F1 (atalho global vindo do main process) aciona o mesmo "Play" do botão
@@ -170,7 +175,7 @@ export default function App() {
           resumePhase={resumePhase}
           onResumePhase={setResumePhase}
           runMode={runMode}
-          onRunMode={setRunMode}
+          onRunMode={changeMode}
           onReset={resetItems}
           startAt={startAt}
           onStartAt={setStartAt}

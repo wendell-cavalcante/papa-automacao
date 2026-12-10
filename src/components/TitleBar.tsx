@@ -58,7 +58,7 @@ export function TitleBar({ mode, theme, onTheme, onToggleMode }: Props) {
     <header className="drag flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface px-4">
       <div className="flex items-center gap-3">
         <LogoIcon />
-        <span className="text-lg font-semibold">PAPA Automação</span>
+        <span className="text-lg font-semibold">Papa Automação</span>
       </div>
       <div className="flex items-center gap-2">
         <ThemeToggle theme={theme} onChange={onTheme} />
