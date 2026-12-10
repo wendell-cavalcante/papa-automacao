@@ -34,14 +34,19 @@ export function MainView(p: Props) {
   const [tab, setTab] = useState('Lançar NF');
   const total = p.items.length;
   const notice = p.error ?? p.notice;
-  const noPrice = p.items.filter((i, idx) => idx + 1 >= p.startAt && !i.price).length;
+  const missing = (field: 'price' | 'internalCode') =>
+    p.items.filter((i, idx) => idx + 1 >= p.startAt && !i[field]).length;
+  const skipWarn = (n: number, what: string) =>
+    n > 0 ? ` · atenção: ${n} ${n === 1 ? `item sem ${what} será pulado` : `itens sem ${what} serão pulados`}` : '';
   const idleHint =
     p.runMode === 'quantities'
       ? ` · cursor na coluna Quantidade do item ${p.startAt} · F1 para iniciar`
       : p.runMode === 'prices'
-        ? ` · cursor na coluna Venda do item ${p.startAt} · F1 para iniciar` +
-          (noPrice > 0 ? ` · atenção: ${noPrice} ${noPrice === 1 ? 'item sem Venda será pulado' : 'itens sem Venda serão pulados'}` : '')
-        : ' · F1 para iniciar';
+        ? ` · cursor na coluna Venda do item ${p.startAt} · F1 para iniciar` + skipWarn(missing('price'), 'Venda')
+        : p.runMode === 'internal'
+          ? ` · cursor na coluna Código Interno do item ${p.startAt} · F1 para iniciar` +
+            skipWarn(missing('internalCode'), 'Código Interno')
+          : ' · F1 para iniciar';
   const text =
     notice ??
     progressMessage(p.items, p.running, p.phase, p.runMode) +
@@ -73,6 +78,7 @@ export function MainView(p: Props) {
             items={p.items}
             startAt={p.startAt}
             showPrice={p.runMode === 'prices'}
+            showInternal={p.runMode === 'internal'}
             onPickStart={p.running ? undefined : p.onStartAt}
             emptyMessage={
               p.fileName
@@ -103,7 +109,7 @@ export function MainView(p: Props) {
           <div className="h-1.5 overflow-hidden rounded-full bg-line">
             <div
               className="h-full rounded-full bg-danger transition-[width] duration-500 ease-out"
-              style={{ width: `${progressPercent(p.items)}%` }}
+              style={{ width: `${progressPercent(p.items, p.runMode)}%` }}
             />
           </div>
         </div>

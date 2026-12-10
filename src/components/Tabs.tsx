@@ -3,7 +3,7 @@ interface Props {
   onChange: (tab: string) => void;
 }
 
-const TABS = ['Lançar NF', '+ Nova Função'];
+const TABS = ['Lançar NF', 'Em Breve'];
 
 export function Tabs({ active, onChange }: Props) {
   return (

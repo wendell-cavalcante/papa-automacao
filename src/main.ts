@@ -39,7 +39,7 @@ function createWindow() {
     minWidth: 680,
     minHeight: 480,
     frame: false,
-    title: 'PAPA Automação',
+    title: 'Papa Automação',
     center: true,
     alwaysOnTop: false,
     backgroundColor: '#121212',

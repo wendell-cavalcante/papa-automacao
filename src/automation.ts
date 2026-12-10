@@ -188,7 +188,7 @@ export class NfAutomation {
   private stoppedByUser = false;
   private refocus = false; // true = traz o NotWin para frente (AppActivate) antes de digitar
   private requestedPhase: Phase | null = null; // etapa escolhida ao retomar depois de pausar
-  private mode: RunMode = 'both'; // both = códigos e quantidades; codes = só códigos; quantities = só quantidades; prices = só venda
+  private mode: RunMode = 'both'; // both = códigos e quantidades; codes = só códigos; quantities = só quantidades; prices = só venda; internal = só código interno
   private pos: { row: number; col: Col } = { row: 0, col: 'code' }; // onde o app acha que o cursor está no NotWin
 
   constructor(private getWindow: () => BrowserWindow | null) {}
@@ -280,8 +280,8 @@ export class NfAutomation {
       // pendente (qualquer coluna serve, o app não se desloca para os lados: só digita e desce).
       const firstWaiting = status.indexOf('waiting');
       const firstPending = status.findIndex((s) => s !== 'done');
-      // O modo "só venda" funciona igual ao de quantidades: o usuário se posiciona na coluna Venda.
-      const onePhase = this.mode === 'quantities' || this.mode === 'prices'; // uma coluna só, sem se deslocar
+      // "Só venda" e "só código interno" funcionam igual ao de quantidades: o usuário se posiciona na coluna.
+      const onePhase = this.mode === 'quantities' || this.mode === 'prices' || this.mode === 'internal'; // uma coluna só, sem se deslocar
       if (onePhase) this.pos = { row: firstPending === -1 ? 0 : firstPending, col: 'qty' };
       else this.pos = { row: firstWaiting === -1 ? total : firstWaiting, col: 'code' };
 
@@ -330,7 +330,7 @@ export class NfAutomation {
           continue;
         }
 
-        const { code, quantity, price } = items[next];
+        const { code, quantity, price, internalCode } = items[next];
         emit(next, 'typing');
 
         await this.goto(next, phase === 'codes' ? 'code' : 'qty');
@@ -339,6 +339,9 @@ export class NfAutomation {
           await kb.typeText(CODE_PREFIX); // "-" sozinho, com pausa, para não ser engolido
           await sleep(DELAY_AFTER_PREFIX);
           await kb.typeText(code);
+        } else if (this.mode === 'internal') {
+          // Código Interno digitado como está (sem "-"); item sem Código Interno: só desce a linha
+          if (internalCode) await kb.typeText(internalCode);
         } else if (this.mode === 'prices') {
           // valor da coluna Venda com vírgula, sem "R$"; item sem Venda: não digita nada, só desce a linha
           if (price) await kb.typeText(price);

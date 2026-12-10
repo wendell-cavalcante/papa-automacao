@@ -20,16 +20,16 @@ export function readSheetNames(filePath: string): string[] {
   return readWorkbook(filePath, { bookSheets: true }).SheetNames;
 }
 
-/** Coluna "Venda": procura o cabeçalho ("NF VENDA" não conta). Se não achar, é a coluna logo antes do Pedido. */
-function findPriceCol(rows: unknown[][], qtyCol: number): number {
+/** Procura um cabeçalho (texto igual, sem acento/maiúscula) nas linhas do topo; sem achar, usa `fallback`. */
+function findCol(rows: unknown[][], header: string, fallback: number): number {
   for (let r = 0; r < START_ROW_INDEX; r++) {
     const row = rows[r] ?? [];
     for (let c = 0; c < row.length; c++) {
       const cell = row[c];
-      if (typeof cell === 'string' && normalize(cell) === 'VENDA') return c;
+      if (typeof cell === 'string' && normalize(cell) === header) return c;
     }
   }
-  return qtyCol - 1;
+  return fallback;
 }
 
 /**
@@ -75,7 +75,10 @@ export function readItems(filePath: string, sheetName: string): NfItem[] {
 
   const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: null, blankrows: true });
   const qtyCol = usesColumnL(sheetName) ? COL_QTY_L : COL_QTY_K;
-  const priceCol = findPriceCol(rows, qtyCol);
+  // Venda: cabeçalho "Venda" ("NF VENDA" não conta); sem achar, a coluna logo antes do Pedido
+  const priceCol = findCol(rows, 'VENDA', qtyCol - 1);
+  // Código Interno: cabeçalho "Código Interno"; sem achar, a coluna A
+  const internalCol = findCol(rows, 'CODIGO INTERNO', 0);
 
   const items: NfItem[] = [];
   for (let i = START_ROW_INDEX; i < rows.length; i++) {
@@ -86,7 +89,9 @@ export function readItems(filePath: string, sheetName: string): NfItem[] {
     if (!code || !Number.isFinite(quantity) || quantity <= 0) continue; // ignora vazias / qtd <= 0
     const priceCell = ws[XLSX.utils.encode_cell({ r: i, c: priceCol })];
     const price = formatPrice(row[priceCol], priceCell?.z === undefined ? undefined : String(priceCell.z));
-    items.push({ code, quantity, price, status: 'waiting' });
+    const rawInternal = row[internalCol];
+    const internalCode = rawInternal === null || rawInternal === undefined ? undefined : String(rawInternal).trim() || undefined;
+    items.push({ code, quantity, price, internalCode, status: 'waiting' });
   }
   return items;
 }

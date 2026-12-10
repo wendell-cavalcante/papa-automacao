@@ -10,10 +10,16 @@ import { FuseV1Options, FuseVersion } from '@electron/fuses';
 const config: ForgeConfig = {
   packagerConfig: {
     asar: true,
+    // Ícone do app instalado (exe, barra de tarefas, atalho): o Forge usa assets/icon.ico no Windows
+    icon: './assets/icon',
+    // Copia o ícone para ao lado do exe (resources/icon.ico); o main.ts usa como ícone da janela
+    extraResource: ['./assets/icon.ico'],
   },
   rebuildConfig: {},
   makers: [
-    new MakerSquirrel({}),
+    new MakerSquirrel({
+      setupIcon: './assets/icon.ico', // ícone do instalador
+    }),
     new MakerZIP({}, ['darwin']),
     new MakerRpm({}),
     new MakerDeb({}),

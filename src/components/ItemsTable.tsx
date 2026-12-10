@@ -13,10 +13,11 @@ interface Props {
   emptyMessage: string;
   startAt: number; // 1-based
   showPrice?: boolean; // mostra a coluna Venda (modo "só venda")
+  showInternal?: boolean; // mostra a coluna Código Interno (modo "só código interno")
   onPickStart?: (n: number) => void; // undefined = não clicável (rodando)
 }
 
-export function ItemsTable({ items, emptyMessage, startAt, showPrice, onPickStart }: Props) {
+export function ItemsTable({ items, emptyMessage, startAt, showPrice, showInternal, onPickStart }: Props) {
   const activeRef = useRef<HTMLTableRowElement>(null);
   useEffect(() => {
     activeRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -33,6 +34,7 @@ export function ItemsTable({ items, emptyMessage, startAt, showPrice, onPickStar
             <th className={`${th} w-16 text-muted`}>#</th>
             <th className={th}>Código</th>
             <th className={th}>Quantidade</th>
+            {showInternal && <th className={th}>Código Interno</th>}
             {showPrice && <th className={th}>Venda</th>}
             <th className={th}>Status</th>
           </tr>
@@ -40,7 +42,7 @@ export function ItemsTable({ items, emptyMessage, startAt, showPrice, onPickStar
         <tbody>
           {items.length === 0 && (
             <tr>
-              <td colSpan={showPrice ? 5 : 4} className="animate-fade-in px-4 py-10 text-center text-muted">
+              <td colSpan={4 + (showPrice ? 1 : 0) + (showInternal ? 1 : 0)} className="animate-fade-in px-4 py-10 text-center text-muted">
                 {emptyMessage}
               </td>
             </tr>
@@ -64,6 +66,7 @@ export function ItemsTable({ items, emptyMessage, startAt, showPrice, onPickStar
                 </td>
                 <td className={`${td} ${isStart ? 'font-semibold' : ''}`}>{it.code}</td>
                 <td className={td}>{it.quantity}</td>
+                {showInternal && <td className={td}>{it.internalCode ?? <span className="text-muted">—</span>}</td>}
                 {showPrice && <td className={td}>{it.price ?? <span className="text-muted">—</span>}</td>}
                 <td className={td}>
                   <span className="inline-flex items-center gap-2.5">

@@ -64,7 +64,7 @@ const ROW_ENDS_WITH_MONEY = /^(\d+)\s+(\d+)\s+(\d+)\s+.+\s(\d+(?:,\d+)?)\s+R\$\s
 /** "1.234,5600" → "1234,5600" (tira o ponto de milhar; o "R$" já foi descartado pelo regex). */
 const cleanPrice = (s: string) => s.replace(/\./g, '');
 
-function parseLine(line: string): { code: string; quantity: number; price?: string } | null {
+function parseLine(line: string): { code: string; quantity: number; price?: string; internalCode: string } | null {
   let m = ROW_WITH_DATE.exec(line);
   if (m) {
     const rest = m[4] ?? '';
@@ -79,12 +79,12 @@ function parseLine(line: string): { code: string; quantity: number; price?: stri
     });
     const before = lastNum > 0 ? tokens[lastNum - 1] : undefined;
     const price = before && before[1] !== undefined ? cleanPrice(before[1]) : undefined;
-    return { code: m[3], quantity: parseFloat(nums[nums.length - 1].replace(',', '.')), price };
+    return { code: m[3], quantity: parseFloat(nums[nums.length - 1].replace(',', '.')), price, internalCode: m[1] };
   }
   m = ROW_ENDS_WITH_MONEY.exec(line);
   if (m) {
     const pm = new RegExp(`R\\$\\s*(\\d[\\d.]*,\\d+)\\s+${m[4].replace(',', '\\,')}\\s+R\\$`).exec(line);
-    return { code: m[3], quantity: parseFloat(m[4].replace(',', '.')), price: pm ? cleanPrice(pm[1]) : undefined };
+    return { code: m[3], quantity: parseFloat(m[4].replace(',', '.')), price: pm ? cleanPrice(pm[1]) : undefined, internalCode: m[1] };
   }
   return null;
 }
@@ -95,7 +95,7 @@ export function parsePdfLines(lines: string[]): NfItem[] {
     const row = parseLine(raw.replace(/\s+/g, ' ').trim());
     if (!row) continue; // cabeçalho, títulos, totais...
     if (!row.code || !Number.isFinite(row.quantity) || row.quantity <= 0) continue;
-    items.push({ code: row.code, quantity: row.quantity, price: row.price, status: 'waiting' });
+    items.push({ code: row.code, quantity: row.quantity, price: row.price, internalCode: row.internalCode, status: 'waiting' });
   }
   return items;
 }
